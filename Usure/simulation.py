@@ -27,36 +27,50 @@ for ite_calcul in range(1, iteration_calcul + 1):
         f.write(str(ite_calcul))
 # on lance le calcul et les extractions associées
 
-    os.system("echo yes | abaqus cpus=4 job=projet_MIG interactive")
-    os.system("echo yes | abaqus cae nogui=lanceur_fonc_extrac_surf.py")
-    os.system("echo yes | abaqus cae nogui=lanceur_fonc_extrac_souscouch.py")
+    os.system("echo yes | abq2022 cpus=4 job=projet_MIG interactive")
+    os.system("echo yes | abq2022 cae nogui=lanceur_fonc_extrac_surf.py")
+    os.system("echo yes | abq2022 cae nogui=lanceur_fonc_extrac_souscouch.py")
 
-    
-# on va récupérer les neouds en contact sur le plan et le cylindre, 
-# ici le code a en dur leur position dans l'INP ...    
+
+
+# on va récupérer les neouds en contact sur le plan et le cylindre
     lines = []
     with open("projet_MIG.inp", 'r') as f:
         for line in f:
             lines.append(line)
-    string_noeuds_contact_cylindre = lines[39730:39743]
-    string_noeuds_contact_plan = lines[39746:39759]
-    noeuds_contact_cylindre = []
-    noeuds_contact_plan = []
 
-    for chaine in string_noeuds_contact_cylindre:
-        list_int = list(map(int, chaine[1:-1].split(', ')))
-        noeuds_contact_cylindre += list_int
-    for chaine in string_noeuds_contact_plan:
-        list_int = list(map(int, chaine[1:-1].split(', ')))
-        noeuds_contact_plan += list_int
+    def lire_nset(lines, nom_nset):
+        noeuds = []
+        lecture = False
+        for line in lines:
+            if line.startswith('*'):
+                if lecture:
+                    break
+                if line.lower().startswith('*nset') and f"nset={nom_nset.lower()}" in line.lower():
+                    lecture = True
+                    continue
+            elif lecture:
+                morceaux = [x.strip() for x in line.strip().split(',') if x.strip()]
+                noeuds.extend(int(x) for x in morceaux)
+        return noeuds
+
+    noeuds_contact_cylindre = lire_nset(lines, "NOEUDS_CONTACT_CYLINDRE")
+    noeuds_contact_plan = lire_nset(lines, "NOEUDS_CONTACT_PLAN")
+
+    # Indices corrigés (+1 par rapport à la version initiale) :
+    # Cylindre : lignes 22 à 9356 du fichier -> indices Python 21 à 9356
+    # Plan : lignes 24290 à 30685 du fichier -> indices Python 24289 à 30685
+    idx_cyl_debut, idx_cyl_fin = 21, 9356
+    idx_plan_debut, idx_plan_fin = 24289, 30685
 
     liste_aux = []
-    for i in range(24288, 30684):
+
+    for i in range(idx_plan_debut, idx_plan_fin):
         liste_aux.append(list(map(float, lines[i][:-1].split(','))))
     coordonnees_plan = np.array(liste_aux)
 
     liste_aux = []
-    for i in range(20, 9355):
+    for i in range(idx_cyl_debut, idx_cyl_fin):
         liste_aux.append(list(map(float, lines[i][:-1].split(','))))
     coordonnees_cylindre = np.array(liste_aux)
     
@@ -140,7 +154,7 @@ for ite_calcul in range(1, iteration_calcul + 1):
         corresponding_nodes = df_aux.index
         for i in range(20):
             number = corresponding_nodes[i]
-            df_cylindre['y'][number] = df_cylindre['y'][number] - h * (1 - step * i)
+            df_cylindre['y'][number] = df_cylindre['y'][number] - np.abs(h) * (1 - step * i)
 
     df3_cylindre = df_cylindre[(df_cylindre.y <= 0.4) & (df_cylindre.x <= 2) & (df_cylindre.x >= -2)]
     
@@ -162,7 +176,7 @@ for ite_calcul in range(1, iteration_calcul + 1):
         corresponding_nodes = df_aux.index
         for i in range(20):
             number = corresponding_nodes[i]
-            df_plan['y'][number] = df_plan['y'][number] - h * (1 - step * i)
+            df_plan['y'][number] = df_plan['y'][number] - np.abs(h) * (1 - step * i)
 
     df3_plan = df_plan[(df_plan.y >= -0.4) & (df_plan.x <= 2) & (df_plan.x >= -2)]
 
@@ -188,7 +202,7 @@ for ite_calcul in range(1, iteration_calcul + 1):
     list_y = list(tab[:, 2].astype(str))
 
     nouvelles_coordonnees_plan = []
-    for i in range(30684 - 24288):
+    for i in range(idx_plan_fin - idx_plan_debut):
         nouvelles_coordonnees_plan.append(nodes[i] + ", " + list_x[i] + ", " + list_y[i] + "\n")
 
     # Réécriture du cylindre : 
@@ -199,20 +213,20 @@ for ite_calcul in range(1, iteration_calcul + 1):
     list_y = list(tab[:, 2].astype(str))
 
     nouvelles_coordonnees_cylindre = []
-    for i in range(9355-20):
+    for i in range(idx_cyl_fin - idx_cyl_debut):
         nouvelles_coordonnees_cylindre.append(nodes[i] + ", " + list_x[i] + ", " + list_y[i] + "\n")
 
     # Réécriture du fichier : 
     with open("projet_MIG.inp", "w") as f:
-        for i in range(20):
+        for i in range(idx_cyl_debut):
             f.write(lines[i])
-        for i in range(9355 - 20):
+        for i in range(idx_cyl_fin - idx_cyl_debut):
             f.write(nouvelles_coordonnees_cylindre[i])
-        for i in range(9355, 24288):
+        for i in range(idx_cyl_fin, idx_plan_debut):
             f.write(lines[i])
-        for i in range(30684 - 24288):
+        for i in range(idx_plan_fin - idx_plan_debut):
             f.write(nouvelles_coordonnees_plan[i])
-        for i in range(30684, len(lines)):
+        for i in range(idx_plan_fin, len(lines)):
             f.write(lines[i])
     
     # On copie dans les nouveaux odb et inp parmi les fichiers extraits.
@@ -231,7 +245,7 @@ for ite_calcul in range(1, iteration_calcul + 1):
 
     # os.system(f"find dev /maxdepth -1 -name 'projet_MIG*' | xargs cp -t /Users/flaneerUser/Desktop/MIG_simulation/Extracted_files/Extracted_files{ite_calcul}")
 
-    os.system("python courbes.py")
+    os.system("python3 courbes.py")
     print(f"ITERATION {ite_calcul} : DONE. ")
 
 
@@ -243,4 +257,3 @@ for ite_calcul in range(1, iteration_calcul + 1):
 
 
 print("CALCUL TERMINE.")
-
